@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rotation-scan-3d"
+version = "1.0.0"
+license = {text = "MIT"}
+description = "No-GPU 3D scanning from phone rotation video using silhouette ellipse fitting"
+readme = "README.md"
+requires-python = ">=3.9"
+
+dependencies = [
+    "opencv-python>=4.5",
+    "numpy>=1.21",
+    "scipy>=1.7",
+    "Pillow>=9.0",
+    "trimesh>=3.12",
+]
+
+[project.optional-dependencies]
+precise = [
+    "rembg>=0.8",
+    "mediapipe>=0.10",
+]
+all = [
+    "rotation-scan-3d[precise]",
+    "scikit-image>=0.19",
+]
+
+[project.urls]
+Homepage = "https://github.com/user/rotation-scan-3d"
+Repository = "https://github.com/user/rotation-scan-3d"
+
+[project.scripts]
+rotation-scan = "rotationscan.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
