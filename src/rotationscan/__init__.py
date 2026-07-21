@@ -133,4 +133,10 @@ FEATURE_LABELS = {
 __all__ = [
     "SEGMENTS", "SEGMENT_NAMES", "NUM_SEGMENTS",
     "HIERARCHY", "SYMMETRY_PAIRS", "RING_COUNTS", "FEATURE_LABELS",
+    # Pipeline API
+    "run_rotation_scan",
+    "rotation_scan_available",
+    "RotationScanWrapper",
 ]
+
+from .pipeline_adapter import run_rotation_scan, rotation_scan_available, RotationScanWrapper

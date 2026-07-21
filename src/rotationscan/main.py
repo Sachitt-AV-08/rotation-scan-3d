@@ -2,17 +2,21 @@
 
 Standalone usage:
     rotation-scan --video input.mp4 --height 175
-    rotation-scan --video input.mp4 --height 175 --precise
-    rotation-scan --video input.mp4 --height 175 --fast
+    python -m rotationscan --video input.mp4 --height 175
 """
+
+from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
 
-def parse_args(argv=None):
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Rotation-Scan: per-degree 3D body reconstruction from a single video"
     )
@@ -43,28 +47,32 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def main():
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="[%(levelname)s] %(message)s",
+    )
     args = parse_args()
 
     from .pipeline_adapter import rotation_scan_available, run_rotation_scan
 
     deps = rotation_scan_available()
-    print("Rotation-Scan dependency check:")
+    logger.info("Dependency check:")
     for dep, available in deps.items():
         status = "[OK]" if available else "[MISSING]"
-        print(f"  {status} {dep}")
+        logger.info("  %s %s", status, dep)
 
     if args.check_deps:
         missing = [k for k, v in deps.items() if not v]
         if missing:
-            print(f"\nMissing: {', '.join(missing)}")
-            print("Install: pip install trimesh rembg mediapipe opencv-python numpy")
+            logger.error("Missing: %s", ", ".join(missing))
+            logger.error("Install: pip install trimesh rembg mediapipe opencv-python numpy")
         else:
-            print("\nAll dependencies available.")
+            logger.info("All dependencies available.")
         return
 
     if not deps.get("numpy"):
-        print("ERROR: numpy is required. Install via: pip install numpy")
+        logger.error("numpy is required. Install via: pip install numpy")
         sys.exit(1)
 
     if args.full_precise:
@@ -74,14 +82,13 @@ def main():
     else:
         mask_method = "mog2"
 
-    print(f"\nRotation-Scan: {args.video}")
-    print(f"  height: {args.height} cm")
+    logger.info("Rotation-Scan: %s", args.video)
+    logger.info("  height: %s cm", args.height)
     if args.weight:
-        print(f"  weight: {args.weight} kg (BMI {args.weight/(args.height/100)**2:.1f})")
-    print(f"  output: {args.output}")
-    print(f"  masks: {mask_method}")
-    print(f"  max-frames: {args.max_frames}")
-    print()
+        logger.info("  weight: %s kg (BMI %.1f)", args.weight, args.weight / (args.height / 100) ** 2)
+    logger.info("  output: %s", args.output)
+    logger.info("  masks: %s", mask_method)
+    logger.info("  max-frames: %s", args.max_frames)
 
     result = run_rotation_scan(
         video_path=args.video,
@@ -94,21 +101,20 @@ def main():
         save_intermediates=not args.no_save_intermediates,
     )
 
-    print(f"\n{'='*60}")
-    print(f"Rotation-Scan {'SUCCESS' if result['success'] else 'FAILURE'}")
-    print(f"{'='*60}")
+    logger.info("=" * 60)
+    logger.info("Rotation-Scan %s", "SUCCESS" if result["success"] else "FAILURE")
+    logger.info("=" * 60)
 
     if not result["success"]:
-        print(f"Error: {result.get('error', 'Unknown error')}")
+        logger.error("Error: %s", result.get("error", "Unknown error"))
         sys.exit(1)
 
-    print(f"Mesh:   {result.get('rotation_scan_mesh_path', 'N/A')}")
-    print(f"Verts:  {result.get('vertex_count', 0)}")
-    print(f"Faces:  {result.get('face_count', 0)}")
-    print(f"Volume: {result.get('volume_liters', 0):.1f} L")
-    print(f"Time:   {result.get('duration_seconds', 0):.1f}s")
-    print(f"Status: {'PASSED' if result.get('validation_passed') else 'REVIEW'}")
-    print()
+    logger.info("Mesh:   %s", result.get("rotation_scan_mesh_path", "N/A"))
+    logger.info("Verts:  %d", result.get("vertex_count", 0))
+    logger.info("Faces:  %d", result.get("face_count", 0))
+    logger.info("Volume: %.1f L", result.get("volume_liters", 0))
+    logger.info("Time:   %.1fs", result.get("duration_seconds", 0))
+    logger.info("Status: %s", "PASSED" if result.get("validation_passed") else "REVIEW")
 
     output_dir = Path(args.output) / "rotation_scan"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -127,7 +133,7 @@ def main():
 
     with open(str(result_path), "w") as f:
         json.dump(clean_result, f, indent=2, default=str)
-    print(f"Result saved to {result_path}")
+    logger.info("Result saved to %s", result_path)
 
 
 if __name__ == "__main__":

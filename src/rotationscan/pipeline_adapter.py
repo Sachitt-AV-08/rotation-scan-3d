@@ -1,8 +1,12 @@
 """Pipeline adapter: run full rotation-scan pipeline with checkpointing."""
 
+from __future__ import annotations
+
 import json
+import logging
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -13,6 +17,8 @@ from .ellipse_fitter import run_ellipse_fitting, estimate_body_volume
 from .body_assembler import run_body_assembly
 from .veda_validator import run_validation
 
+logger = logging.getLogger(__name__)
+
 try:
     import trimesh
     _HAS_TRIMESH = True
@@ -20,8 +26,9 @@ except ImportError:
     _HAS_TRIMESH = False
 
 
-def rotation_scan_available():
-    deps = {
+def rotation_scan_available() -> dict[str, bool]:
+    """Check which Rotation-Scan dependencies are installed."""
+    deps: dict[str, bool] = {
         "numpy": True,
         "cv2": True,
         "trimesh": _HAS_TRIMESH,
@@ -42,15 +49,15 @@ def rotation_scan_available():
 
 
 def run_rotation_scan(
-    video_path,
-    output_dir,
-    ar_height_cm=175.0,
-    weight_kg=None,
-    max_frames=1200,
-    mask_method="mog2",
-    resume=False,
-    save_intermediates=True,
-):
+    video_path: str | Path,
+    output_dir: str | Path,
+    ar_height_cm: float = 175.0,
+    weight_kg: float | None = None,
+    max_frames: int = 1200,
+    mask_method: str = "mog2",
+    resume: bool = False,
+    save_intermediates: bool = True,
+) -> dict[str, Any]:
     start_time = time.time()
     output_dir = Path(output_dir)
     rotation_dir = output_dir / "rotation_scan"
@@ -84,11 +91,11 @@ def run_rotation_scan(
 
     # Stage 1: Frame pipeline
     if resume and _stage_completed("frame_pipeline"):
-        print("[rotation_scan] Skipping frame_pipeline (checkpoint)")
+        logger.info("Skipping frame_pipeline (checkpoint)")
         filtered_frames = None
-        print("  (frames not stored in checkpoint — must re-run)")
+        logger.info("  (frames not stored in checkpoint — must re-run)")
     else:
-        print(f"[rotation_scan] Stage 1/6: Frame pipeline")
+        logger.info("Stage 1/6: Frame pipeline")
         filtered_frames = run_frame_pipeline(video_path, max_frames=max_frames, mask_method=mask_method)
         if len(filtered_frames) < 10:
             return {
@@ -100,17 +107,17 @@ def run_rotation_scan(
 
     # Stage 2: Angle detection
     if resume and _stage_completed("angle_detection"):
-        print("[rotation_scan] Skipping angle_detection (checkpoint)")
+        logger.info("Skipping angle_detection (checkpoint)")
         primary_frames = None
         supplementary_frames = None
     else:
-        print(f"[rotation_scan] Stage 2/6: Angle detection")
+        logger.info("Stage 2/6: Angle detection")
         primary_frames, supplementary_frames, coverage, angle_stats = \
             run_angle_detection(filtered_frames)
 
         covered = sum(1 for c in coverage.values() if c > 0)
         if covered < 180:
-            print(f"  WARNING: only {covered}/360 degrees covered (< 180).")
+            logger.warning("Only %d/360 degrees covered (< 180)", covered)
         _save_checkpoint("angle_detection", {
             "coverage": covered,
             "angle_stats": angle_stats,
@@ -118,7 +125,7 @@ def run_rotation_scan(
 
     # Stage 3: Segment tracking
     if resume and _stage_completed("segment_tracking"):
-        print("[rotation_scan] Skipping segment_tracking (checkpoint)")
+        logger.info("Skipping segment_tracking (checkpoint)")
         cp = _load_checkpoint()
         seg_data = cp["segment_tracking"]["data"]
         widths_cm = seg_data.get("widths_cm")
@@ -126,7 +133,7 @@ def run_rotation_scan(
         lengths_cm = seg_data.get("lengths_cm")
         calibration = seg_data.get("calibration")
     else:
-        print(f"[rotation_scan] Stage 3/6: Segment tracking")
+        logger.info("Stage 3/6: Segment tracking")
         widths_cm, widths_filled, lengths_cm, calibration = \
             run_segment_tracking(primary_frames, supplementary_frames, ar_height_cm)
 
@@ -149,12 +156,12 @@ def run_rotation_scan(
 
     # Stage 4: Ellipse fitting
     if resume and _stage_completed("ellipse_fitting"):
-        print("[rotation_scan] Skipping ellipse_fitting (checkpoint)")
+        logger.info("Skipping ellipse_fitting (checkpoint)")
         cp = _load_checkpoint()
         ellipse_params = cp["ellipse_fitting"]["data"]["ellipse_params"]
         fit_report = cp["ellipse_fitting"]["data"]["fit_report"]
     else:
-        print(f"[rotation_scan] Stage 4/6: Ellipse fitting")
+        logger.info("Stage 4/6: Ellipse fitting")
         ellipse_params, fit_report = run_ellipse_fitting(widths_filled, lengths_cm)
 
         if save_intermediates:
@@ -168,19 +175,18 @@ def run_rotation_scan(
 
     # Calibrate using weight before assembly
     if weight_kg is not None and weight_kg > 0:
-        estimate_body_volume(ellipse_params, lengths_cm)
         estimate_body_volume(ellipse_params, lengths_cm, weight_kg=weight_kg)
 
     # Stage 5: Body assembly
     if resume and _stage_completed("body_assembly"):
-        print("[rotation_scan] Skipping body_assembly (checkpoint)")
+        logger.info("Skipping body_assembly (checkpoint)")
         cp = _load_checkpoint()
         body_data = cp["body_assembly"]["data"]
         mesh_path = body_data["mesh_path"]
         assembly_report = body_data["assembly_report"]
         mesh = trimesh.load(mesh_path) if _HAS_TRIMESH else None
     else:
-        print(f"[rotation_scan] Stage 5/6: Body assembly")
+        logger.info("Stage 5/6: Body assembly")
         mesh, assembly_report = run_body_assembly(
             ellipse_params, lengths_cm, primary_frames, calibration,
             weight_kg=weight_kg,
@@ -195,7 +201,7 @@ def run_rotation_scan(
 
         mesh_path = str(rotation_dir / "rotation_scan_mesh.obj")
         mesh.export(mesh_path, file_type="obj")
-        print(f"  saved mesh to {mesh_path}")
+        logger.info("Saved mesh to %s", mesh_path)
 
         _save_checkpoint("body_assembly", {
             "mesh_path": mesh_path,
@@ -204,12 +210,12 @@ def run_rotation_scan(
 
     # Stage 6: VEDA validation
     if resume and _stage_completed("veda_validation"):
-        print("[rotation_scan] Skipping veda_validation (checkpoint)")
+        logger.info("Skipping veda_validation (checkpoint)")
         cp = _load_checkpoint()
         validation_report = cp["veda_validation"]["data"]["validation_report"]
         validation_passed = cp["veda_validation"]["data"]["passed"]
     else:
-        print(f"[rotation_scan] Stage 6/6: VEDA validation")
+        logger.info("Stage 6/6: VEDA validation")
         validation_report, validation_passed = run_validation(
             mesh, ellipse_params, lengths_cm,
             primary_frames or filtered_frames,
@@ -255,7 +261,7 @@ def run_rotation_scan(
     }
 
     status = "PASSED" if validation_passed else "WARN (manual review recommended)"
-    print(f"[rotation_scan] Done in {duration:.1f}s — {status}")
+    logger.info("Done in %.1fs — %s", duration, status)
 
     return result
 
