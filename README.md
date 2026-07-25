@@ -1,77 +1,106 @@
 # Rotation-Scan 3D
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
-[![DOI](https://img.shields.io/badge/doi-10.5281/zenodo.xxxxxxx-blue)](https://doi.org/10.5281/zenodo.xxxxxxx)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://python.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![COSMIC Ecosystem](https://img.shields.io/badge/COSMIC-Ecosystem-purple.svg)](https://github.com/cosmic)
 
-**No-GPU 3D scanning from a phone rotation video.** Works on any laptop with a CPU. No depth AI, no neural network, no CUDA required.
+**No-GPU 3D body scanning from a phone rotation video. CPU-only, zero neural networks.**
 
-Given a video of a person slowly rotating in front of a static camera, Rotation-Scan reconstructs a watertight 3D body mesh by measuring silhouette widths at 360 angles and fitting ellipses to each body segment.
+Rotation-Scan reconstructs a watertight 3D body mesh by measuring silhouette widths at 360 angles and fitting ellipses to 12 body segments. It runs on any laptop — no CUDA, no depth AI, no GPU required.
 
-## How it works
+## Features
 
-```
-┌─────────────────┐     ┌──────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│  Frame Pipeline │ ──→ │  Angle Detection │ ──→ │ Ellipse Fitting │ ──→ │  Mesh Assembly  │
-│  (masks +       │     │  (FFT sine fit   │     │  (RANSAC / grid  │     │  (SDF fusion +  │
-│   landmarks)    │     │   + Kalman)      │     │   search)        │     │   marching cubes)│
-└─────────────────┘     └──────────────────┘     └─────────────────┘     └─────────────────┘
-```
+- **CPU-only** — works on any machine with Python and OpenCV
+- **No neural networks** — purely geometric: FFT angle detection + ellipse fitting
+- **12 body segments** — head, chest, waist, hips, upper/lower arms, hands, upper/lower legs, feet
+- **Watertight output** — SDF fusion + marching cubes produces print-ready meshes
+- **Volume calibration** — weight-based scaling preserves accurate body proportions
+- **VEDA validation** — automated height, volume, symmetry, and proportion checks
+- **Precise masks** — optional rembg neural background removal for cleaner silhouettes
+- **Kalman smoothing** — trajectory filtering for robust angle assignment
 
-1. **Frame extraction** — pull frames from video, extract binary masks (MOG2 background sub or rembg), detect MediaPipe pose landmarks
-2. **Angle detection** — FFT-based sine fitting on hip/shoulder Z-coordinates, assigns each frame a rotation angle (0-359°). Kalman filter smooths the trajectory
-3. **Ellipse fitting** — for each of 12 body segments, measures apparent width at every angle and fits an ellipse via RANSAC + grid search (w²/4 = a² + (b²-a²)cos²(θ-θ₀))
-4. **Mesh assembly** — stacks fitted ring cross-sections, merges via parametric SDF and marching cubes into a single watertight body mesh
-
-## Quickstart
+## Quick Start
 
 ```bash
 pip install rotation-scan-3d
+rotation-scan --video demo.mp4 --height 175
+```
 
+## Install
+
+```bash
+git clone https://github.com/cosmic/rotation-scan-3d.git
+cd rotation-scan-3d
+pip install -e .
+```
+
+### Requirements
+
+| Package | Minimum | Purpose |
+|---------|---------|---------|
+| Python | 3.10 | Runtime |
+| opencv-python | 4.5 | Frame I/O, MOG2 background masks |
+| numpy | 1.21 | Numerical computation |
+| scipy | 1.7 | Gaussian smoothing, optimization |
+| trimesh | 3.12 | Mesh I/O, marching cubes |
+| *rembg* | 0.8 | *Optional:* neural background removal |
+| *mediapipe* | 0.10 | *Optional:* pose and face landmarks |
+| *scikit-image* | 0.19 | *Optional:* marching cubes backend |
+
+## Usage
+
+```bash
+# Basic scan
 rotation-scan --video demo.mp4 --height 175
 
-# With weight for volume calibration:
+# With weight for volume calibration
 rotation-scan --video demo.mp4 --height 175 --weight 72
 
-# Precise masks (requires rembg):
+# Precise masks (requires rembg)
 rotation-scan --video demo.mp4 --height 175 --precise
 
-# Only check dependencies:
+# Check dependencies only
 rotation-scan --check-deps
 ```
 
-## Requirements
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--video` | required | Input rotation video |
+| `--height` | 175 | Subject height in cm |
+| `--weight` | — | Subject weight in kg (volume calibration) |
+| `--precise` | off | Use rembg neural masks |
+| `--output-dir` | output | Output directory |
 
-| Package | Minimum | Notes |
-|---------|---------|-------|
-| Python | 3.9 | — |
-| opencv-python | 4.5 | Core: frame I/O, MOG2 masks |
-| numpy | 1.21 | All numerical work |
-| scipy | 1.7 | Gaussian smoothing |
-| trimesh | 3.12 | Mesh I/O, marching cubes |
-| *rembg* | 0.8 | *Optional:* neural background removal |
-| *mediapipe* | 0.10 | *Optional:* pose/face landmarks |
-| *scikit-image* | 0.19 | *Optional:* marching cubes |
+## Architecture
 
-## Comparison with neural depth methods
+```
+Frame Pipeline → Angle Detection → Segment Tracking → Ellipse Fitting → Mesh Assembly
+  (masks +         (FFT sine fit      (per-segment       (RANSAC +         (parametric SDF
+   landmarks)       + Kalman)          width at 360°)     grid search)       + marching cubes)
+```
 
-| Method | GPU | Output | Speed | Quality | Cost |
-|--------|-----|--------|-------|---------|------|
-| **Rotation-Scan** | **No** | **Watertight mesh** | **~3 min** (300 frames) | **Good proportions** | **Free** |
-| Depth Anything V2 | Yes (8GB+) | Per-frame depth map | ~2 min | Better local detail | Needs GPU |
-| PIFuHD | Yes (16GB+) | Implicit surface | ~30 min | Photorealistic | Needs GPU |
-| ECON | Yes (8GB+) | Explicit mesh | ~5 min | Best detail | Complex setup |
+1. **Frame extraction** — pull frames, extract binary masks (MOG2 or rembg), detect MediaPipe landmarks
+2. **Angle detection** — FFT-based sine fitting on hip/shoulder Z-coordinates, Kalman smoothing
+3. **Ellipse fitting** — measure apparent width per segment per angle, fit ellipse parameters
+4. **Mesh assembly** — stack ring cross-sections, fuse via SDF, extract surface with marching cubes
 
-Rotation-Scan is the only option that runs on any laptop. It captures body proportions accurately (shoulder/hip ratio, limb taper, volume) but lacks fine surface detail like facial features or muscle definition.
+### Comparison with Neural Methods
+
+| Method | GPU | Output | Speed | Cost |
+|--------|-----|--------|-------|------|
+| **Rotation-Scan** | **No** | **Watertight mesh** | **~3 min** | **Free** |
+| Depth Anything V2 | 8GB+ | Depth map | ~2 min | GPU required |
+| PIFuHD | 16GB+ | Implicit surface | ~30 min | GPU required |
+| ECON | 8GB+ | Explicit mesh | ~5 min | GPU required |
 
 ## Output
 
 | File | Description |
 |------|-------------|
-| `output/rotation_scan/rotation_scan_mesh.obj` | Final watertight body mesh |
-| `output/rotation_scan/validation_report.json` | VEDA validation metrics |
-| `output/rotation_scan/ellipse_params.json` | Per-segment ellipse fits |
-| `output/rotation_scan/rotation_scan_result.json` | Summary result |
+| `rotation_scan_mesh.obj` | Final watertight body mesh |
+| `validation_report.json` | VEDA validation metrics |
+| `ellipse_params.json` | Per-segment ellipse fits |
+| `rotation_scan_result.json` | Summary result |
 
 ## Testing
 
